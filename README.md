@@ -18,7 +18,7 @@ After you change the files, click the reload icon on the extension's card in `ch
 
 Click the extension's icon in the Chrome toolbar to see a short how-to and a count of how many chats you've deleted. If the icon isn't showing, pin it via the puzzle-piece menu.
 
-At the bottom of the popup, **Support the creator** opens the Ko-fi page and **Visit creator website** opens the extensions site. Both addresses are in `LINKS` at the bottom of `popup.js`; while one is `null`, its button shows "Coming soon".
+At the bottom of the popup, **Support the creator** opens the donate page on nikma.xyz (Ko-fi and crypto), **Visit creator website** opens the extensions site and **Contact the creator on X** opens @xnikma on X. The addresses are in `LINKS` at the bottom of `popup.js`; while one is `null`, its button shows "Coming soon".
 
 Open the history sidebar first. In AI Mode, that's the panel with "New thread" and your threads. In Claude and ChatGPT, it's the sidebar with your recent chats. On Claude, Cowork and Claude in Chrome tasks can be deleted the same way as chats.
 

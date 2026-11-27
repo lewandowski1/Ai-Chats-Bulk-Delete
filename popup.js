@@ -119,10 +119,11 @@ ext.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
   setInterval(async () => showPage(await ask()), 500);
 });
 
-// Support and website buttons. While a link is null its button shows "Coming soon".
+// Support, website and X buttons. While a link is null its button shows "Coming soon".
 const LINKS = {
-  donate: 'https://ko-fi.com/nikma',
+  donate: 'https://nikma.xyz/donate/',
   website: 'https://nikma.xyz',
+  contact: 'https://x.com/xnikma',
 };
 
 for (const [id, url] of Object.entries(LINKS)) {
