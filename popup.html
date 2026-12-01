@@ -57,6 +57,14 @@
     <input type="checkbox" id="show-bar" role="switch" checked>
   </label>
 
+  <label class="setting">
+    <span>
+      <b>Debug button in the bar</b>
+      <span class="setting-note">Adds 🐞 to the bar, for reporting a problem (see below).</span>
+    </span>
+    <input type="checkbox" id="show-debug" role="switch">
+  </label>
+
   <div class="open">
     <a class="btn" href="https://www.google.com/search?udm=50" target="_blank" title="Open Google AI Mode">AI Mode</a>
     <a class="btn" href="https://gemini.google.com/app" target="_blank" title="Open Gemini">Gemini</a>
@@ -85,9 +93,9 @@
 
     <details>
       <summary>If it stops working</summary>
-      <p>Google sometimes changes these pages. Chats that couldn't be deleted get a red outline. To capture what went wrong:</p>
+      <p>These sites sometimes change their pages. Chats that couldn't be deleted get a red outline. To capture what went wrong:</p>
       <ol>
-        <li>Click <span class="chip">🐞</span> in the bar (turn the floating bar on for this). It turns red and starts recording.</li>
+        <li>Turn on <b>Debug button in the bar</b> above (and the floating bar). Then click <span class="chip">🐞</span> in the bar. It turns red and starts recording.</li>
         <li>Delete one chat by hand: ⋮ → Delete → confirm.</li>
         <li>Click <span class="chip">🐞</span> again to copy the debug info, then share it with whoever maintains the extension.</li>
       </ol>

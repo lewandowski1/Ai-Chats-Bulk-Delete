@@ -46,6 +46,13 @@ ext.storage.sync.get('showBar').then(({ showBar: on }) => {
 });
 showBar.addEventListener('change', () => ext.storage.sync.set({ showBar: showBar.checked }));
 
+// The 🐞 button in the bar, under "If it stops working". Off until it's needed.
+const showDebug = $('show-debug');
+ext.storage.sync.get('showDebug').then(({ showDebug: on }) => {
+  showDebug.checked = on === true;
+});
+showDebug.addEventListener('change', () => ext.storage.sync.set({ showDebug: showDebug.checked }));
+
 // ---------- this tab: the same buttons as the page's floating bar ----------
 // The extension's page script answers in the AI chat sites only, so elsewhere this stays hidden.
 

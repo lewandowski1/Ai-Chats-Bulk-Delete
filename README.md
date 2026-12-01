@@ -73,7 +73,7 @@ These sites change their pages from time to time. When the extension can't find 
 
 To collect debug info, use the bug button (🐞) in the floating bar:
 
-1. Click 🐞. It turns red and starts recording.
+1. In the toolbar panel, turn on **Debug button in the bar** (it's off by default, so the 🐞 isn't in everyone's way). Then click 🐞 in the bar. It turns red and starts recording.
 2. Delete one chat by hand: ⋮ → Delete → confirm.
 3. Click 🐞 again. The debug info is copied to your clipboard.
 
@@ -82,7 +82,7 @@ The debug info contains the sidebar's structure, the elements you clicked, what 
 - AI Mode: the `aiMode` object and `AIM` selectors.
 - Gemini: the `gemini` object and `GEMINI` selectors.
 - Claude: the `claude` object and `CLAUDE` selectors.
-- ChatGPT: the `chatgpt` object and `CHATGPT` selectors.
+- ChatGPT: the `chatgpt` object and `CHATGPT` selectors. Since late 2026 ChatGPT's sidebar has no `data-testid`s: each chat is a `role="group"` wrapper whose ⋯ button only appears while the pointer or the focus is on it, so the extension hovers the wrapper (`rowWrapper()`), then focuses the chat, and right-clicks it as a last resort. The debug info's "first chat, hovered" shows that wrapper after hovering.
 
 ## License
 

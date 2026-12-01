@@ -7,6 +7,7 @@
 .gbd-check {
   display: none;
   position: absolute;
+  pointer-events: auto !important;
   left: 8px;
   top: 50%;
   z-index: 3;
@@ -63,13 +64,17 @@ html.gbd-selecting [data-gbd-selected] {
   border-radius: 16px;
 }
 
+/* "all: unset" makes pointer-events inherit, and ChatGPT sets pointer-events: none on each chat's
+   wrapper (only its own link and buttons take the pointer), so clicks went through the trash
+   button to the chat under it. Both of our controls take the pointer themselves. */
 .gbd-quick {
   all: unset;
   display: none;
   position: absolute;
+  pointer-events: auto !important;
   top: 50%;
   right: 44px;
-  z-index: 3;
+  z-index: 30;
   width: 26px;
   height: 26px;
   margin-top: -13px;

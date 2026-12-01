@@ -66,14 +66,27 @@
     return { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
   }
 
+  // The row plus the wrappers around it that hold no other chat (up to three levels): a site can
+  // listen for the pointer on a wrapper (ChatGPT's role="group") and put the ⋮ button there.
+  function rowWrapper(row) {
+    let top = row;
+    for (let i = 0; i < 3; i++) {
+      const p = top.parentElement;
+      if (!p || p === document.body || p.querySelectorAll('[data-gbd-row]').length > 1) break;
+      top = p;
+    }
+    return top;
+  }
+
   // Sends hover events down the whole path to the element under the row's centre,
   // so both mouseenter listeners (Gemini) and delegated mouseover handlers (Google Search) fire.
   function hover(row) {
     const o = pointAt(row);
     let deep = document.elementFromPoint(o.clientX, o.clientY);
     if (!deep || !row.contains(deep)) deep = row;
+    const top = rowWrapper(row);
     const path = [];
-    for (let n = deep; n && n !== row.parentElement; n = n.parentElement) path.unshift(n);
+    for (let n = deep; n && n !== top.parentElement; n = n.parentElement) path.unshift(n);
     for (const el of path) {
       el.dispatchEvent(new PointerEvent('pointerenter', { ...o, bubbles: false, pointerType: 'mouse' }));
       el.dispatchEvent(new MouseEvent('mouseenter', { ...o, bubbles: false }));
@@ -94,6 +107,16 @@
     el.dispatchEvent(new PointerEvent('pointerup', p));
     el.dispatchEvent(new MouseEvent('mouseup', o));
     el.dispatchEvent(new MouseEvent('click', o));
+  }
+
+  // A right-click, for sites whose chat menu also opens that way.
+  function rightClick(el) {
+    const o = { ...pointAt(el), view: window, button: 2, buttons: 2 };
+    el.dispatchEvent(new PointerEvent('pointerdown', { ...o, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    el.dispatchEvent(new MouseEvent('mousedown', o));
+    el.dispatchEvent(new MouseEvent('contextmenu', o));
+    el.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
   }
 
   function pressEnter(el) {
@@ -407,12 +430,16 @@
 
   // ---------- site: ChatGPT (chatgpt.com) ----------
 
-  // ChatGPT tags its sidebar controls with data-testid; the generic finders are the fallback.
+  // ChatGPT used to tag its sidebar controls with data-testid. Since late 2026 it doesn't: each chat
+  // is a role="group" wrapper (a few levels above the link) whose ⋯ button only appears while the
+  // pointer or the focus is on it, and the menu is a native popover (command="toggle-popover").
+  // So the ⋯ button is looked for in that wrapper, after hovering it and then focusing the link,
+  // and a right-click on the chat is the last way to open its menu.
   const CHATGPT = {
     chatLink: 'nav a[href*="/c/"]',
     anyChatLink: 'a[href*="/c/"]',
     listBoundary: 'nav, aside, ol, ul, [role="list"], #history',
-    menuButton: '[data-testid$="-options"], [data-trailing-button]',
+    menuButton: '[data-testid$="-options"], [data-trailing-button], button[aria-haspopup="menu"], button[command="toggle-popover"]',
     deleteItem: '[data-testid="delete-chat-menu-item"]',
     confirmButton: '[data-testid="delete-conversation-confirm-button"]',
   };
@@ -438,10 +465,18 @@
       }
       return out;
     },
-    findMenuButton(row) {
-      const tagged = row.querySelector(CHATGPT.menuButton);
-      return tagged ? clickable(tagged) : genericMenuButton(row);
+    findMenuButton(row, { focus = false } = {}) {
+      const scope = rowWrapper(row);
+      const own = (el) => !el.closest('.gbd-ui') && scope.querySelectorAll(CHATGPT.anyChatLink).length === 1;
+      const tagged = [...scope.querySelectorAll(CHATGPT.menuButton)].find(own);
+      if (tagged) return clickable(tagged);
+      const generic = genericMenuButton(scope);
+      if (generic) return generic;
+      // Keyboard focus on the chat also brings up its ⋯ button.
+      if (focus) row.querySelector('a[href]')?.focus({ preventScroll: true });
+      return null;
     },
+    contextMenuTarget: (row) => row.querySelector('a[href]') || row,
     findDeleteItem(trigger) {
       const tagged = [...document.querySelectorAll(CHATGPT.deleteItem)].find(isVisible);
       if (tagged) return tagged;
@@ -477,8 +512,10 @@
   let flashText = '';
   let flashTimer = 0;
   // The floating bar can be switched off in the popup (chrome.storage.sync "showBar"); the popup's
-  // own buttons then do the same things (see "the popup's buttons" below).
+  // own buttons then do the same things (see "the popup's buttons" below). The 🐞 button in the bar
+  // is off until it's switched on under "If it stops working" in the popup ("showDebug").
   let showBar = true;
+  let showDebug = false;
   let lastFailure = '';
 
   // ---------- deleting ----------
@@ -497,10 +534,10 @@
 
   // Snapshot of the page at a failed step, with chat titles masked, for the debug info.
   function failure(step, row, trigger, added) {
-    const parts = [`step: ${step}`];
+    const parts = [`step: ${step}`, `the mouse is over this chat: ${row?.isConnected && rowWrapper(row).matches(':hover') ? 'yes' : 'no'}`];
     if (trigger) parts.push(`⋮ button: ${describe(trigger)} visible=${isVisible(trigger)} expanded=${trigger.getAttribute('aria-expanded')}`);
     if (document.activeElement) parts.push(`focused: ${describe(document.activeElement)}`);
-    if (row?.isConnected) parts.push('row: ' + sanitize(row, true));
+    if (row?.isConnected) parts.push('row: ' + sanitize(rowWrapper(row), true));
     const popup = trigger && popupOf(trigger);
     if (popup) parts.push('popup: ' + sanitize(popup, false));
     const open = new Set([...document.querySelectorAll(`${DIALOGS}, [role="menu"], [role="listbox"]`)].filter(isVisible));
@@ -530,22 +567,31 @@
     const { row } = entry;
     row.scrollIntoView({ block: 'nearest' });
     await sleep(50);
-    const menuBtn = await waitFor(() => { hover(row); return site.findMenuButton(row); }, 2500, 150);
-    if (!menuBtn) throw failure('finding the ⋮ button', row);
+    // Hover first; after a second, a site that also shows the button on focus gets the focus too.
+    const start = Date.now();
+    const menuBtn = await waitFor(() => { hover(row); return site.findMenuButton(row, { focus: Date.now() - start > 1000 }); }, 2500, 150);
+    const menuTarget = !menuBtn && site.contextMenuTarget?.(row);
+    if (!menuBtn && !menuTarget) throw failure('finding the ⋮ button', row);
 
-    const unreveal = reveal(menuBtn, row);
+    const wrapper = rowWrapper(row);
+    const unreveal = menuBtn ? reveal(menuBtn, wrapper.contains(menuBtn) ? wrapper.parentElement : menuBtn.parentElement) : () => {};
     const added = watchAdded();
     let deleteItem, confirmBtn;
     try {
       const beforeMenu = new Set(deleteLabelled());
       const findDeleteItem = () => site.findDeleteItem(menuBtn) || deleteLabelled().find((el) => !beforeMenu.has(el));
-      click(menuBtn);
-      deleteItem = await waitFor(findDeleteItem, 1200);
-      if (!deleteItem) {
-        pressEnter(menuBtn);
-        deleteItem = await waitFor(findDeleteItem, 1300);
+      if (menuBtn) {
+        click(menuBtn);
+        deleteItem = await waitFor(findDeleteItem, 1200);
+        if (!deleteItem) {
+          pressEnter(menuBtn);
+          deleteItem = await waitFor(findDeleteItem, 1300);
+        }
+      } else {
+        rightClick(menuTarget);
+        deleteItem = await waitFor(findDeleteItem, 1500);
       }
-      if (!deleteItem) throw failure('finding "Delete" in the menu', row, menuBtn, added);
+      if (!deleteItem) throw failure(menuBtn ? 'finding "Delete" in the menu' : 'opening the menu (no ⋮ button found, right-click did nothing)', row, menuBtn, added);
 
       const beforeConfirm = new Set(deleteLabelled());
       click(deleteItem);
@@ -801,7 +847,7 @@
   const maskLabel = (s) => (MORE_LABEL.test(s.split(/\s+/).slice(0, 2).join(' ')) ? maskTail(s) : mask(s));
 
   function describe(el) {
-    const inRow = !!el.closest('[data-gbd-row]');
+    const inRow = !!(el.closest('[data-gbd-row]') || el.querySelector('[data-gbd-row]'));
     const attrs = [...el.attributes]
       .filter((a) => /^(id|class|role|type|tabindex|popover|jsname|data-value|data-test-id|data-thread-id|aria-(?!label))/.test(a.name))
       .map((a) => `${a.name}="${a.value.slice(0, 60)}"`);
@@ -826,6 +872,7 @@
         else if (name === 'href') n.setAttribute(name, value.replace(/=([^&#]*)/g, (_, v) => '=' + 'x'.repeat(Math.min(v.length, 6))));
         else if (name === 'data-gbd-key') n.setAttribute(name, mask(value));
         else if (/^(aria-label|title|alt)$/.test(name)) n.setAttribute(name, maskText ? maskLabel(value) : maskTail(value));
+        else if (/^data-.*(label|title|name)$/.test(name)) n.setAttribute(name, mask(value));
         else if (value.length > 160) n.setAttribute(name, value.slice(0, 160) + '…');
       }
     }
@@ -879,12 +926,19 @@
     const first = items[0];
     if (first) hover(first.row);
     await sleep(300);
-    const menuBtn = first && site.findMenuButton(first.row);
+    let menuBtn = first && site.findMenuButton(first.row);
+    if (first && !menuBtn) {
+      site.findMenuButton(first.row, { focus: true });
+      hover(first.row);
+      await sleep(300);
+      menuBtn = site.findMenuButton(first.row);
+    }
     const root = site.debugRoot();
     const text = [
       `AI Chat Bulk Delete ${ext?.runtime?.getManifest?.().version ?? '?'} on ${site.name}, ${navigator.userAgent}`,
       `chats found: ${items.length}`,
       `menu button of first chat: ${menuBtn ? sanitize(menuBtn, true, 1500) : 'not found'}`,
+      `first chat, hovered: ${first ? sanitize(rowWrapper(first.row), true, 5000) : '-'}`,
       steps.length
         ? 'recorded clicks:\n\n' + steps.map((s, i) => `#${i + 1} clicked: ${s.clicked}\n\n  container: ${s.container || '-'}\n\n  appeared after: ${s.appeared.join('\n\n  ') || '-'}`).join('\n\n')
         : 'no clicks recorded',
@@ -978,16 +1032,28 @@
     }, icon('trash'));
   }
 
-  // Sit the trash button just left of the site's own ⋮ button.
+  // Sit the trash button just left of the site's own buttons at the end of the row: the ⋮ button,
+  // and on ChatGPT also a pin button. Some sites only put them in a moment after the pointer
+  // arrives (ChatGPT), so it's placed again a few times while they appear.
   function positionQuick(e) {
     const row = e.currentTarget;
-    requestAnimationFrame(() => {
-      const quick = row.querySelector(':scope > .gbd-quick');
-      if (!quick) return;
-      const btn = site.findMenuButton(row);
-      const br = btn && isVisible(btn) ? btn.getBoundingClientRect() : null;
-      quick.style.right = br && br.width ? Math.max(4, row.getBoundingClientRect().right - br.left + 4) + 'px' : '';
-    });
+    requestAnimationFrame(() => placeQuick(row));
+    for (const ms of [120, 300, 600]) setTimeout(() => placeQuick(row), ms);
+  }
+
+  function placeQuick(row) {
+    const quick = row.querySelector(':scope > .gbd-quick');
+    if (!quick || !row.isConnected) return;
+    const rr = row.getBoundingClientRect();
+    const menu = site.findMenuButton(row);
+    let left = Infinity;
+    for (const b of [menu, ...rowWrapper(row).querySelectorAll('button, [role="button"]')]) {
+      if (!b || b.closest('.gbd-ui') || b.closest('a[href]') || !isVisible(b)) continue;
+      const r = b.getBoundingClientRect();
+      // Only the end of the row: a button in its right half that's really there (not 0 wide).
+      if (r.width && r.left > rr.left + rr.width / 2 && r.left < left) left = r.left;
+    }
+    quick.style.right = left < Infinity ? Math.max(4, rr.right - left + 4) + 'px' : '';
   }
 
   function decorate({ row, key }) {
@@ -1034,7 +1100,7 @@
     const n = selected.size;
     launchBtn.hidden = mode !== 'idle' || busy || !!recording;
     for (const b of [selectAllBtn, loadAllBtn, clearBtn, deleteBtn, closeBtn]) b.hidden = mode !== 'select' || busy;
-    debugBtn.hidden = busy;
+    debugBtn.hidden = busy || (!showDebug && !recording);
     debugBtn.classList.toggle('gbd-recording', !!recording);
     stopBtn.hidden = !busy;
 
@@ -1129,15 +1195,17 @@
     });
   });
 
-  // The bar's on / off switch, from the popup.
+  // The bar's and the 🐞 button's on / off switches, from the popup.
   const syncStorage = ext?.storage?.sync;
-  syncStorage?.get('showBar').then(({ showBar: on }) => {
+  syncStorage?.get(['showBar', 'showDebug']).then(({ showBar: on, showDebug: debug }) => {
     showBar = on !== false;
+    showDebug = debug === true;
     render();
   }).catch(() => {});
   ext?.storage?.onChanged?.addListener((changes, area) => {
-    if (area !== 'sync' || !changes.showBar) return;
-    showBar = changes.showBar.newValue !== false;
+    if (area !== 'sync' || !(changes.showBar || changes.showDebug)) return;
+    if (changes.showBar) showBar = changes.showBar.newValue !== false;
+    if (changes.showDebug) showDebug = changes.showDebug.newValue === true;
     render();
   });
 
