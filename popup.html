@@ -33,6 +33,15 @@
       <h2>On this page</h2>
       <span class="page-site" id="page-site"></span>
     </div>
+    <!-- Shown when chats in a row failed in the same way: the site changed its page (see content.js). -->
+    <div class="changed" id="changed" role="alert" hidden>
+      <b id="changed-title">This site changed its page</b>
+      <p>Deleting chats doesn't work right now. A fix is on its way as soon as possible. To help, copy the debug info (chat titles are masked) and send it to the creator on X.</p>
+      <div class="page-actions">
+        <button type="button" class="act primary" id="copy-debug">Copy debug info</button>
+        <a class="act" href="https://x.com/xnikma" target="_blank" rel="noopener">Message on X</a>
+      </div>
+    </div>
     <p class="page-status" id="page-status" aria-live="polite"></p>
     <p class="page-hint" id="page-hint" hidden>Click chats in the page's sidebar to select them (Shift-click for a range), then come back here to delete them.</p>
     <div class="page-actions">
@@ -93,7 +102,7 @@
 
     <details>
       <summary>If it stops working</summary>
-      <p>These sites sometimes change their pages. Chats that couldn't be deleted get a red outline. To capture what went wrong:</p>
+      <p>These sites sometimes change their pages. When that stops deleting from working, the extension notices and says so, with a button to copy the debug info. Chats that couldn't be deleted get a red outline. To capture more of what went wrong:</p>
       <ol>
         <li>Turn on <b>Debug button in the bar</b> above (and the floating bar). Then click <span class="chip">🐞</span> in the bar. It turns red and starts recording.</li>
         <li>Delete one chat by hand: ⋮ → Delete → confirm.</li>

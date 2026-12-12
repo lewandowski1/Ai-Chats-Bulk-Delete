@@ -492,6 +492,10 @@
     : location.hostname === 'claude.ai' ? claude
     : /(^|\.)chatgpt\.com$|^chat\.openai\.com$/.test(location.hostname) ? chatgpt
     : aiMode;
+  const SITE_NAMES = { aiMode: 'Google AI Mode', gemini: 'Gemini', claude: 'Claude', chatgpt: 'ChatGPT' };
+  const siteName = SITE_NAMES[site.statsKey];
+  const VERSION = ext?.runtime?.getManifest?.().version ?? '?';
+  const CREATOR_X = 'https://x.com/xnikma';
 
   // ---------- state ----------
 
@@ -547,7 +551,18 @@
       parts.push(`added after the click (visible=${isVisible(n)}): ` + sanitize(n, !!(n.closest('[data-gbd-row]') || n.querySelector('[data-gbd-row]')), 6000));
     }
     lastFailure = parts.join('\n\n');
-    return new Error(`${step} failed`);
+    const err = new Error(`${step} failed`);
+    err.step = step;
+    // A chat that's off screen (a closed or collapsed sidebar) can't be clicked through, whatever
+    // the site looks like, so such a failure says nothing about the site having changed.
+    err.onScreen = !!row?.isConnected && onScreen(row);
+    return err;
+  }
+
+  function onScreen(el) {
+    if (!isVisible(el)) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
   }
 
   async function closeOverlays() {
@@ -620,6 +635,7 @@
   }
 
   async function deleteOne(entry) {
+    entry.error = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       // A retry that finds the chat gone means the first attempt went through after all.
       if (attempt && isGone(entry)) return 'deleted';
@@ -632,6 +648,7 @@
         return 'deleted';
       } catch (err) {
         console.warn(LOG, `"${item.title.slice(0, 60)}":`, err.message);
+        entry.error = err;
         await closeOverlays();
       }
     }
@@ -653,6 +670,52 @@
     }).catch(() => {}); // the extension was reloaded under this tab; the count is lost, nothing else
   }
 
+  // ---------- noticing that the site changed ----------
+
+  // One chat that won't delete can be a hiccup: a slow page, the mouse in the way. But when two
+  // chats in a row fail at the same step on the way to the confirm click (no ⋮ button, no "Delete"
+  // in the menu, no confirm dialog), each after a retry and while on screen, the site has changed its
+  // page, and only an update to the extension fixes that. A failure after the confirm click doesn't
+  // count: the clicks all worked, so it's more likely the site's server. This is remembered per site
+  // in storage.local (so every tab and a reload know it) until a chat is deleted on that site again,
+  // or the extension is updated. The notice then shows on the page and in the popup.
+  const HEALTH_KEY = 'siteHealth';
+  const SITE_STEP_FAILS = 2; // two chats in a row: the notice
+  const RUN_STOP_FAILS = 3; // three in a run with none deleted: the run stops, the rest would fail too
+  let health = null; // this site's record: { version, step, fails, failure, dismissed }
+  let failedHere = false; // a chat failed in this tab, so the notice may show without selection mode
+
+  const siteChanged = () => !!health && health.version === VERSION && health.fails >= SITE_STEP_FAILS;
+  const siteStep = (err) => (err?.step && err.step !== 'waiting for the chat to disappear' && err.onScreen ? err.step : null);
+
+  let healthWrite = Promise.resolve();
+  function saveHealth(update) {
+    const storage = ext?.storage?.local;
+    if (!storage) return;
+    healthWrite = healthWrite.then(async () => {
+      const { [HEALTH_KEY]: all = {} } = await storage.get(HEALTH_KEY);
+      const next = update(all[site.statsKey] ?? null);
+      if (next) all[site.statsKey] = next;
+      else if (all[site.statsKey]) delete all[site.statsKey];
+      else return;
+      await storage.set({ [HEALTH_KEY]: all });
+      health = next;
+      render();
+    }).catch(() => {}); // the extension was reloaded under this tab
+  }
+
+  function noteSiteFailure(step) {
+    failedHere = true;
+    saveHealth((h) => {
+      const same = h && h.version === VERSION && h.step === step;
+      return { version: VERSION, step, fails: same ? h.fails + 1 : 1, failure: lastFailure.slice(0, 30000), dismissed: false };
+    });
+  }
+
+  function noteSiteSuccess() {
+    if (health) saveHealth(() => null);
+  }
+
   function enqueue(entries) {
     for (const e of entries) {
       if (queue.some((q) => q.key === e.key)) continue;
@@ -670,6 +733,7 @@
     stopRequested = false;
     progress = { done: 0, total: queue.length };
     let deleted = 0, failedCount = 0, missing = 0;
+    let streak = 0, streakStep = null, gaveUp = false;
 
     while (queue.length && !stopRequested) {
       progress.total = progress.done + queue.length;
@@ -682,10 +746,20 @@
       if (result === 'failed') {
         failedCount++;
         failed.add(entry.key);
+        const step = siteStep(entry.error);
+        if (step) noteSiteFailure(step);
+        streak = step && step === streakStep ? streak + 1 : step ? 1 : 0;
+        streakStep = step;
+        if (!deleted && streak >= RUN_STOP_FAILS && queue.length) {
+          stopRequested = true;
+          gaveUp = true;
+        }
       } else {
         if (result === 'deleted') {
           deleted++;
           countDeletion();
+          noteSiteSuccess();
+          streak = 0;
         } else {
           missing++;
         }
@@ -701,7 +775,8 @@
     const parts = [`Deleted ${deleted} chat${deleted === 1 ? '' : 's'}`];
     if (failedCount) parts.push(`${failedCount} failed`);
     if (missing) parts.push(`${missing} not found`);
-    if (stopRequested) parts.push('stopped');
+    if (gaveUp) parts.push(`stopped, ${siteName} changed its page`);
+    else if (stopRequested) parts.push('stopped');
     if (mode === 'select' && !selected.size) mode = 'idle';
     flash(parts.join(' · '), failedCount ? 8000 : 4000);
     scan();
@@ -923,6 +998,17 @@
   }
 
   async function copyDebug(steps) {
+    const text = await buildDebug(steps);
+    try {
+      await navigator.clipboard.writeText(text);
+      flash('Debug info copied (chat titles are masked)', 6000);
+    } catch {
+      console.log(LOG, text);
+      flash('Could not copy. Debug info is in the console', 6000);
+    }
+  }
+
+  async function buildDebug(steps) {
     const first = items[0];
     if (first) hover(first.row);
     await sleep(300);
@@ -934,24 +1020,20 @@
       menuBtn = site.findMenuButton(first.row);
     }
     const root = site.debugRoot();
-    const text = [
-      `AI Chat Bulk Delete ${ext?.runtime?.getManifest?.().version ?? '?'} on ${site.name}, ${navigator.userAgent}`,
+    // After a reload the failure is only in the stored record.
+    const failureText = lastFailure || (siteChanged() ? health.failure : '');
+    return [
+      `AI Chat Bulk Delete ${VERSION} on ${site.name}, ${navigator.userAgent}`,
+      `site changed: ${siteChanged() ? `yes, ${health.fails} chats in a row failed at "${health.step}"` : 'no'}`,
       `chats found: ${items.length}`,
       `menu button of first chat: ${menuBtn ? sanitize(menuBtn, true, 1500) : 'not found'}`,
       `first chat, hovered: ${first ? sanitize(rowWrapper(first.row), true, 5000) : '-'}`,
       steps.length
         ? 'recorded clicks:\n\n' + steps.map((s, i) => `#${i + 1} clicked: ${s.clicked}\n\n  container: ${s.container || '-'}\n\n  appeared after: ${s.appeared.join('\n\n  ') || '-'}`).join('\n\n')
         : 'no clicks recorded',
-      lastFailure ? `last failure:\n${lastFailure}` : 'no failures recorded',
+      failureText ? `last failure:\n${failureText}` : 'no failures recorded',
       `sidebar:\n${root ? sanitize(root, true, 30000) : 'not found'}`,
     ].join('\n\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      flash('Debug info copied (chat titles are masked)', 6000);
-    } catch {
-      console.log(LOG, text);
-      flash('Could not copy. Debug info is in the console', 6000);
-    }
   }
 
   // ---------- UI ----------
@@ -961,6 +1043,7 @@
     trash: 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
     close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
     grip: 'M9 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-6 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+    warn: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z',
     bug: 'M20 8h-2.81a5.99 5.99 0 0 0-1.82-1.96L17 4.41 15.59 3l-2.17 2.17a6.02 6.02 0 0 0-2.83 0L8.41 3 7 4.41l1.62 1.63A5.99 5.99 0 0 0 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81a5.99 5.99 0 0 0 10.38 0H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-6 8h-4v-2h4v2zm0-4h-4v-2h4v2z',
   };
 
@@ -1001,6 +1084,41 @@
   const closeBtn = h('button', { type: 'button', class: 'gbd-icon-btn', title: 'Done', 'aria-label': 'Exit selection', onclick: exitSelect }, icon('close'));
   const bar = h('div', { class: 'gbd-ui gbd-bar' },
     grip, launchBtn, statusEl, selectAllBtn, loadAllBtn, clearBtn, deleteBtn, stopBtn, debugBtn, closeBtn);
+
+  // The "site changed" notice (see "noticing that the site changed"), in the bottom-right corner. It
+  // shows once a chat has failed in this tab, or when selection mode starts, and stays until it's
+  // closed or a chat is deleted again. It shows with the floating bar switched off too.
+  const noticeCopyBtn = h('button', { type: 'button', class: 'gbd-primary', onclick: onNoticeCopy }, 'Copy debug info');
+  const notice = h('div', { class: 'gbd-ui gbd-notice', role: 'alert', hidden: '' },
+    h('div', { class: 'gbd-notice-head' },
+      icon('warn'),
+      h('b', {}, `${siteName} changed its page`),
+      h('button', { type: 'button', class: 'gbd-icon-btn', title: 'Close', 'aria-label': 'Close', onclick: dismissNotice }, icon('close'))),
+    h('p', {}, "Deleting chats doesn't work right now. A fix is on its way as soon as possible. To help, copy the debug info (chat titles are masked) and send it to the creator on X."),
+    h('div', { class: 'gbd-notice-actions' },
+      noticeCopyBtn,
+      h('a', { href: CREATOR_X, target: '_blank', rel: 'noopener' }, 'Message on X')));
+
+  let noticeCopyTimer = 0;
+  async function onNoticeCopy() {
+    noticeCopyBtn.disabled = true;
+    const text = await buildDebug([]);
+    let label = 'Copied ✓';
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      console.log(LOG, text);
+      label = "Couldn't copy. It's in the console";
+    }
+    noticeCopyBtn.disabled = false;
+    noticeCopyBtn.textContent = label;
+    clearTimeout(noticeCopyTimer);
+    noticeCopyTimer = setTimeout(() => { noticeCopyBtn.textContent = 'Copy debug info'; }, 4000);
+  }
+
+  function dismissNotice() {
+    saveHealth((h) => (h ? { ...h, dismissed: true } : null));
+  }
 
   function makeCheck() {
     return h('span', {
@@ -1093,8 +1211,11 @@
   function render() {
     html.classList.toggle('gbd-selecting', mode === 'select');
     html.classList.toggle('gbd-running', running);
-    bar.classList.toggle('gbd-dark', isDark());
+    const dark = isDark();
+    bar.classList.toggle('gbd-dark', dark);
     bar.hidden = !showBar || (!site.isActive() && !running);
+    notice.classList.toggle('gbd-dark', dark);
+    notice.hidden = !siteChanged() || health.dismissed || !(failedHere || mode === 'select');
 
     const busy = running || loading;
     const n = selected.size;
@@ -1118,6 +1239,7 @@
     items = site.findChats();
     for (const item of items) decorate(item);
     if (!bar.isConnected) document.body.append(bar);
+    if (!notice.isConnected) document.body.append(notice);
     render();
   }
 
@@ -1176,23 +1298,30 @@
 
   // While it's open, the popup asks for this tab's state a couple of times a second, and its
   // buttons do the same as the bar's. Its Delete button asks for its own confirmation first.
-  const SITE_NAMES = { aiMode: 'Google AI Mode', gemini: 'Gemini', claude: 'Claude', chatgpt: 'ChatGPT' };
+  // "debug" answers with the debug info, which the popup copies (this tab has no focus then).
   const POPUP_ACTIONS = {
     select: enterSelect, selectAll, loadAll, clear: clearSelection, delete: deleteSelected, stop, done: exitSelect,
   };
+  const popupState = () => ({
+    site: siteName,
+    active: site.isActive(),
+    mode,
+    busy: running || loading,
+    running,
+    selected: selected.size,
+    total: items.length,
+    status: statusText(),
+    changed: siteChanged(),
+  });
   ext?.runtime?.onMessage?.addListener((message, _sender, reply) => {
-    if (message?.gbd !== 'popup') return;
+    if (message?.gbd !== 'popup') return undefined;
+    if (message.action === 'debug') {
+      buildDebug([]).then((debug) => reply({ ...popupState(), debug }), () => reply(popupState()));
+      return true; // answers later
+    }
     POPUP_ACTIONS[message.action]?.();
-    reply({
-      site: SITE_NAMES[site.statsKey],
-      active: site.isActive(),
-      mode,
-      busy: running || loading,
-      running,
-      selected: selected.size,
-      total: items.length,
-      status: statusText(),
-    });
+    reply(popupState());
+    return undefined;
   });
 
   // The bar's and the 🐞 button's on / off switches, from the popup.
@@ -1202,6 +1331,16 @@
     showDebug = debug === true;
     render();
   }).catch(() => {});
+  // Whether this site has changed its page, as noticed in this tab or another one.
+  ext?.storage?.local?.get(HEALTH_KEY).then(({ [HEALTH_KEY]: all }) => {
+    health = all?.[site.statsKey] ?? null;
+    render();
+  }).catch(() => {});
+  ext?.storage?.onChanged?.addListener((changes, area) => {
+    if (area !== 'local' || !changes[HEALTH_KEY]) return;
+    health = changes[HEALTH_KEY].newValue?.[site.statsKey] ?? null;
+    render();
+  });
   ext?.storage?.onChanged?.addListener((changes, area) => {
     if (area !== 'sync' || !(changes.showBar || changes.showDebug)) return;
     if (changes.showBar) showBar = changes.showBar.newValue !== false;

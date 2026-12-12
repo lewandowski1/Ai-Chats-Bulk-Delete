@@ -92,6 +92,8 @@ function showPage(next) {
   else if (!status) status = 'Click Bulk delete, then pick the chats in the sidebar.';
   $('page-status').textContent = status;
   $('page-hint').hidden = !selecting || busy;
+  $('changed').hidden = !state.changed;
+  $('changed-title').textContent = `${state.site} changed its page`;
 
   buttons.select.hidden = !active || selecting || busy;
   for (const action of ['selectAll', 'loadAll', 'clear', 'delete', 'done']) buttons[action].hidden = !selecting || busy;
@@ -118,6 +120,29 @@ for (const [action, button] of Object.entries(buttons)) {
     showPage(await ask(action));
   });
 }
+
+// The page builds the debug info; the popup copies it, since it's the popup that has the focus.
+const copyDebug = $('copy-debug');
+let copyTimer = 0;
+copyDebug.addEventListener('click', async () => {
+  copyDebug.disabled = true;
+  const reply = await ask('debug');
+  let label = 'Copy debug info';
+  if (reply?.debug) {
+    try {
+      await navigator.clipboard.writeText(reply.debug);
+      label = 'Copied ✓';
+    } catch {
+      label = "Couldn't copy, try again";
+    }
+  } else {
+    label = 'Reload the page, then try again';
+  }
+  copyDebug.disabled = false;
+  copyDebug.textContent = label;
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { copyDebug.textContent = 'Copy debug info'; }, 4000);
+});
 
 ext.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
   tabId = tab?.id ?? null;

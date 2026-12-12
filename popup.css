@@ -123,6 +123,36 @@ h1 {
   display: none;
 }
 
+/* "<site> changed its page", above the page's status. */
+.changed {
+  margin: 8px 0 4px;
+  padding: 10px 12px 12px;
+  border-left: 4px solid #e37400;
+  border-radius: 10px;
+  background: rgba(227, 116, 0, 0.1);
+}
+
+.changed[hidden] {
+  display: none;
+}
+
+.changed b {
+  font-size: 13px;
+}
+
+.changed p {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.changed .page-actions {
+  margin-top: 8px;
+}
+
+a.act {
+  text-decoration: none;
+}
+
 .page-head {
   display: flex;
   align-items: baseline;

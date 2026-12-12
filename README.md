@@ -71,7 +71,14 @@ To try it: in Firefox, open `about:debugging#/runtime/this-firefox`, click **Loa
 
 These sites change their pages from time to time. When the extension can't find something, it outlines the chat in red and logs the reason in the DevTools console with the prefix `[AI Chat Bulk Delete]`.
 
-To collect debug info, use the bug button (🐞) in the floating bar:
+**It tells people when a site has changed.** One chat that won't delete can be a hiccup, so it says nothing then. But when two chats in a row fail at the same step before the confirm click (no ⋮ button, no Delete in the menu, no confirm dialog), each after a retry and with the chat on screen, the site has changed its page. A notice then says "<site> changed its page", with **Copy debug info** and **Message on X** (@xnikma). It shows in the page's bottom-right corner and in the popup under **On this page**:
+
+- On the page, it shows once a chat has failed in that tab, or when **Bulk delete** starts. Its × hides it until the next failure.
+- A run that fails three times in a row, with nothing deleted, stops by itself, since the rest would fail the same way.
+- Failures after the confirm click don't count (the clicks worked, so it's more likely the site's server), nor do failures with the sidebar closed or off screen.
+- It's remembered per site in `storage.local` (`siteHealth`), so every tab and a reload know it, until a chat is deleted on that site again or the extension is updated.
+
+The notice's debug info is the same as the 🐞 button's, without recorded clicks, and the page at the step that failed is kept with it. For more detail, use the bug button (🐞) in the floating bar:
 
 1. In the toolbar panel, turn on **Debug button in the bar** (it's off by default, so the 🐞 isn't in everyone's way). Then click 🐞 in the bar. It turns red and starts recording.
 2. Delete one chat by hand: ⋮ → Delete → confirm.
