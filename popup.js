@@ -96,7 +96,14 @@ function showPage(next) {
   $('changed-title').textContent = `${state.site} changed its page`;
 
   buttons.select.hidden = !active || selecting || busy;
-  for (const action of ['selectAll', 'loadAll', 'clear', 'delete', 'done']) buttons[action].hidden = !selecting || busy;
+  // Select all asks first when some chats are pinned or starred on the site (state.asking).
+  const { asking } = state;
+  for (const action of ['selectAll', 'loadAll', 'clear', 'delete', 'done']) buttons[action].hidden = !selecting || busy || !!asking;
+  for (const action of ['selectEvery', 'selectUnpinned', 'cancelAsk']) buttons[action].hidden = !asking || busy;
+  if (asking) {
+    buttons.selectEvery.textContent = `All ${asking.total}`;
+    buttons.selectUnpinned.textContent = `All but the ${asking.pinned} pinned`;
+  }
   buttons.stop.hidden = !busy;
   deleteBtn.disabled = !selected;
   deleteBtn.textContent = deleteArmed ? `Confirm: delete ${selected}?` : `Delete ${selected}`;

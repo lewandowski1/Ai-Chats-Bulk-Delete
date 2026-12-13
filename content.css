@@ -73,7 +73,9 @@ html.gbd-selecting [data-gbd-selected] {
   position: absolute;
   pointer-events: auto !important;
   top: 50%;
-  right: 44px;
+  /* Where placeQuick() can't measure the site's buttons (Gemini's ⋮ on a pinned chat only shows on a
+     real hover): 8px clear of a 24px button at the row's end, as when it can. */
+  right: 48px;
   z-index: 30;
   width: 26px;
   height: 26px;
@@ -195,6 +197,25 @@ html.gbd-selecting .gbd-quick,
 
 .gbd-bar button.gbd-danger:hover {
   background: #b3261e;
+}
+
+/* Select all's question: "All but the 3 pinned" is the suggested answer. */
+.gbd-bar button.gbd-primary {
+  background: #1a73e8;
+  color: #fff;
+}
+
+.gbd-bar button.gbd-primary:hover {
+  background: #1765cc;
+}
+
+.gbd-bar.gbd-dark button.gbd-primary {
+  background: #8ab4f8;
+  color: #202124;
+}
+
+.gbd-bar.gbd-dark button.gbd-primary:hover {
+  background: #aecbfa;
 }
 
 .gbd-bar button.gbd-armed {

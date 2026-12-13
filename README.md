@@ -28,12 +28,23 @@ Open the history sidebar first. In AI Mode, that's the panel with "New thread" a
 
 1. Click **Bulk delete** in the floating bar at the top of the page.
 2. Click chats to select them. Shift-click selects a range.
-3. **Load all** scrolls the sidebar until every chat is loaded. **Select all** then selects all of them.
+3. **Load all** scrolls the sidebar until every chat is loaded. **Select all** then selects all of them. If some of them are pinned (ChatGPT, Gemini) or starred (Claude) on the site itself, it asks first: **All 40** or **All but the 3 pinned** (Esc or × cancels). The popup asks the same with its own buttons.
 4. Click **Delete N**, then click again to confirm.
 
 **Stop** halts a run after the chat currently being deleted. Press Esc or click ✕ to leave selection mode. To move the bar, drag it by the dotted handle.
 
 **Without the floating bar:** the popup has the same buttons under **On this page** whenever the tab shows one of the supported sites: Bulk delete, then Select all, Load all, Clear, Delete (click twice to confirm) and Done, and Stop while chats are being deleted. It shows the page's progress as it goes. Select chats in the page's sidebar as usual, then open the popup again to delete them. To hide the bar on the page, switch off **Floating bar on the page** in the popup. The setting syncs across your Chrome profile and applies to open tabs straight away. The 🐞 debug button is only in the bar.
+
+## Pinned and starred chats
+
+ChatGPT, Claude, Gemini and Google AI Mode let you pin a chat (Claude used to call it starring), so the extension doesn't add favourites of its own. It notices the site's own pins, by the page's markup first, as that doesn't change with the page's language (`pinnedBy()` in `content.js`):
+
+- **A section the code calls pinned or starred:** an attribute named so, like Claude's `<ul data-pinned-rows>`, or with that value, like `<section data-section="pinned">` or `data-testid="sidebar-pinned"`. A part of the page that holds every chat doesn't count, as that's the whole list.
+- **Google AI Mode:** a labelled picture in the row outside its buttons: the pin after a pinned thread's title, an `<svg role="img">` labelled "Pinned thread" in the page's language (`isPinned` in the `aiMode` site).
+- **A pin icon** from the icon font (`push_pin` or `keep`), as on Gemini.
+- **Words, last:** a section named like "Pinned" or "Starred" in an attribute (ChatGPT's `data-app-action-sidebar-section-heading`) or in a heading above the list (icons left out of its text), or a button labelled like "Unpin" (ChatGPT's "Unpin chat"), with the words in several languages.
+
+It only changes what Select all asks: nothing is kept from being deleted because of it, so a site that marks pins differently just means no question. The debug info lists which chats count as pinned and why (`#1 (by section)`), and what was selected when recording started (the 🐞 button ends selection mode, as recording needs real clicks on the chats).
 
 ## How it works
 

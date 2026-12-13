@@ -372,6 +372,10 @@
     },
     findConfirmButton: () => dialogConfirmButton(null),
     isCurrent: () => false,
+    // A pinned thread has a pin after its title: an <svg role="img"> labelled "Pinned thread" in the
+    // page's language. The row's other icons are aria-hidden, or inside its buttons.
+    isPinned: (row) => [...row.querySelectorAll('svg[role="img"][aria-label]')]
+      .some((svg) => svg.getAttribute('aria-hidden') !== 'true' && !svg.closest('button, [role="button"], .gbd-ui')),
     debugRoot: aimRoot,
   };
 
@@ -385,7 +389,8 @@
     listBoundary: 'ul, ol, [role="list"], nav, [role="navigation"], aside, main',
   };
   // Chats are /chat/<uuid>; tasks (Cowork, Claude in Chrome) are /cowork/<id>, e.g. /cowork/cse_01LJ….
-  const CLAUDE_ITEM = /^\/(?:chat|cowork|task)\/[\w-]{8,}\/?$/;
+  // An id has a digit (/cowork/projects, a page in the top menu, has none).
+  const CLAUDE_ITEM = /^\/(?:chat|cowork|task)\/(?=[\w-]*\d)[\w-]{8,}\/?$/;
   // A link shaped like /<kind>/<id> that sits in the same list as known chats and tasks is treated
   // as one too, so a new kind of task still shows up. These kinds are never chats.
   const CLAUDE_LIKE = /^\/[a-z-]+\/[\w-]*\d[\w-]*\/?$/;
@@ -397,7 +402,8 @@
     statsKey: 'claude',
     isActive: () => true,
     findChats() {
-      const isOurs = (a) => a.closest('.gbd-ui');
+      // Ours, or a link in the sidebar's top menu (New chat, Projects, Artifacts…: data-nav-item).
+      const isOurs = (a) => a.closest('.gbd-ui, [data-nav-item]');
       const lists = new Set();
       for (const a of document.querySelectorAll(CLAUDE.knownItem)) {
         const list = CLAUDE_ITEM.test(a.pathname) && !isOurs(a) && a.closest(CLAUDE.listBoundary);
@@ -520,6 +526,9 @@
   // is off until it's switched on under "If it stops working" in the popup ("showDebug").
   let showBar = true;
   let showDebug = false;
+  // Select all with chats the site itself has pinned or starred among them asks first: all of them,
+  // or all but those. { pinned, total } while the bar (or the popup) asks.
+  let asking = null;
   let lastFailure = '';
 
   // ---------- deleting ----------
@@ -829,6 +838,88 @@
     }
   }
 
+  // ---------- the sites' own pins and stars ----------
+
+  // ChatGPT, Claude and Gemini let you pin a chat (Claude used to star them), and so does Google AI
+  // Mode. Such a chat is noticed by the site's markup first, which doesn't change with the page's
+  // language, then by its words:
+  // - a section the code calls pinned or starred: an attribute named so (Claude's <ul data-pinned-rows>)
+  //   or with that value (<section data-section="pinned">, data-testid="sidebar-pinned");
+  // - a pin icon (push_pin or keep, as Gemini's icon font names it), or on Google AI Mode a labelled
+  //   picture in the row, outside its buttons (the pin, labelled "Pinned thread" in the page's language);
+  // - a section named like "Pinned" in an attribute (ChatGPT's data-app-action-sidebar-section-heading)
+  //   or in a heading above it, or a button labelled like "Unpin" (ChatGPT's "Unpin chat").
+  // Select all then asks whether to include them. A miss only changes what that question counts:
+  // nothing is protected or deleted because of it.
+  const PINNED_LABEL = new RegExp('^(?:' + [
+    'pinned', 'pinned chats', 'starred', 'favou?rites?', 'fastgjort\\w*', 'fastgjorte samtaler', 'stjernemarkerede?',
+    'angeheftet', 'angepinnt', 'markiert', 'favoriten', 'épinglée?s?', 'favoris', 'fijad[oa]s?', 'anclad[oa]s?',
+    'destacad[oa]s?', 'fissat[ie]', 'preferit[ie]', 'vastgezet', 'met ster', 'fästa', 'stjärnmärkta', 'festet',
+    'stjernemerket', 'kiinnitetyt', 'tähdellä merkityt', 'przypięte', 'oznaczone gwiazdką', 'připnuté', 'kitűzött',
+    'sabitlenmiş', 'закреплённые', 'закрепленные', 'избранное', 'закріплені', '置顶', '已置顶', '已固定', '固定',
+    'ピン留め', 'スター付き', '고정됨', '별표',
+  ].join('|') + ')$', 'i');
+  const UNPIN_LABEL = /^(?:unpin|unstar|remove from (?:pinned|starred)|frigør|løsn|fjern fastgørelse|loslösen|lösen|désépingler|desfijar|desanclar|sblocca|losmaken|lossa|irrota|odepnij|odepnout|ピン留めを外す|取消置顶|고정 해제)/i;
+  const PIN_ICONS = ['push_pin', 'keep', 'keep_off'];
+  const PINNED_CODE = /^(?:sidebar[-_ ]?)?(?:pinned|starred)(?:[-_ ]?(?:chats|rows|list|items|section))?$/;
+
+  // The words a person sees in el: icons (aria-hidden, often a glyph from an icon font) left out.
+  function seenText(el) {
+    let text = '';
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      if (!t.parentElement?.closest('[aria-hidden="true"], .gbd-ui')) text += t.nodeValue + ' ';
+    }
+    return norm(text);
+  }
+
+  // 'pinned', 'other' (a section that isn't), or null where the markup doesn't say.
+  function sectionByMarkup(row) {
+    for (let n = row.parentElement, depth = 0; n && n !== document.body && depth < 10; n = n.parentElement, depth++) {
+      // A part that holds every chat is the whole list, not a section of it (such as a sidebar
+      // marked "pinned" because it's docked open).
+      if (items.length > 1 && n.querySelectorAll('[data-gbd-row]').length >= items.length) break;
+      for (const { name, value } of n.attributes) {
+        if (!name.startsWith('data-')) continue;
+        if (/pinned|starred/i.test(name)) return 'pinned';
+        const v = norm(value);
+        if (PINNED_CODE.test(v)) return 'pinned';
+        if (/heading|section/.test(name) && v && v.length < 40) return PINNED_LABEL.test(v) ? 'pinned' : 'other';
+      }
+    }
+    return null;
+  }
+
+  // The name over the part of the list the row is in: the nearest heading-like text before it,
+  // past other chats.
+  function sectionByHeading(row) {
+    const isChats = (el) => el.matches('[data-gbd-row]') || !!el.querySelector('[data-gbd-row]');
+    for (let n = row, depth = 0; n && n !== document.body && depth < 8; n = n.parentElement, depth++) {
+      for (let p = n.previousElementSibling, k = 0; p && k < 60; p = p.previousElementSibling, k++) {
+        if (p.closest('.gbd-ui') || isChats(p) || p.querySelector('a[href], input')) continue;
+        const named = p.matches('[data-group-name], h1, h2, h3, h4, h5, h6, [role="heading"]')
+          ? p : p.querySelector('[data-group-name], h1, h2, h3, h4, h5, h6, [role="heading"]');
+        const text = seenText(named || p);
+        if (text && text.length < 40) return PINNED_LABEL.test(text);
+      }
+    }
+    return false;
+  }
+
+  // Why a chat counts as pinned, or '' when it doesn't (the reason goes in the debug info).
+  function pinnedBy(item) {
+    const scope = rowWrapper(item.row);
+    const markup = sectionByMarkup(item.row);
+    if (markup === 'pinned') return 'section';
+    if (site.isPinned?.(item.row)) return 'site';
+    if (hasIcon(scope, PIN_ICONS)) return 'icon';
+    if ([...scope.querySelectorAll('[aria-label]')].some((el) => !el.closest('.gbd-ui') && UNPIN_LABEL.test(el.getAttribute('aria-label')))) return 'unpin button';
+    if (markup === null && sectionByHeading(item.row)) return 'heading';
+    return '';
+  }
+
+  const isPinned = (item) => pinnedBy(item) !== '';
+
   // ---------- selection ----------
 
   function toggle(key, range) {
@@ -854,16 +945,36 @@
 
   function exitSelect() {
     mode = 'idle';
+    asking = null;
     selected.clear();
     lastKey = null;
     disarm();
     scan();
   }
 
+  // Select all: with pinned or starred chats among them, it asks first (see asking).
   function selectAll() {
-    for (const i of items) selected.add(i.key);
+    if (running) return;
+    const pinned = items.filter(isPinned).length;
+    if (pinned && pinned < items.length) {
+      asking = { pinned, total: items.length };
+      disarm();
+      render();
+      return;
+    }
+    selectChats(true);
+  }
+
+  function selectChats(withPinned) {
+    asking = null;
+    for (const i of items) if (withPinned || !isPinned(i)) selected.add(i.key);
     disarm();
     scan();
+  }
+
+  function cancelAsking() {
+    asking = null;
+    render();
   }
 
   function clearSelection() {
@@ -985,20 +1096,24 @@
 
   async function onDebugClick() {
     if (!recording) {
+      // Recording needs real clicks on the chats, so selection mode ends; what it held goes along.
+      const selection = mode === 'select'
+        ? `${selected.size} of ${items.length} selected${asking ? `, Select all asking about ${asking.pinned} pinned` : ''}`
+        : 'not in selection mode';
       if (mode === 'select') exitSelect();
-      recording = { steps: [] };
+      recording = { steps: [], selection };
       addEventListener('click', recordClick, true);
       render();
       return;
     }
     removeEventListener('click', recordClick, true);
-    const steps = recording.steps;
+    const { steps, selection } = recording;
     recording = null;
-    await copyDebug(steps);
+    await copyDebug(steps, selection);
   }
 
-  async function copyDebug(steps) {
-    const text = await buildDebug(steps);
+  async function copyDebug(steps, selection) {
+    const text = await buildDebug(steps, selection);
     try {
       await navigator.clipboard.writeText(text);
       flash('Debug info copied (chat titles are masked)', 6000);
@@ -1008,7 +1123,7 @@
     }
   }
 
-  async function buildDebug(steps) {
+  async function buildDebug(steps, selection = mode === 'select' ? `${selected.size} of ${items.length} selected` : 'not in selection mode') {
     const first = items[0];
     if (first) hover(first.row);
     await sleep(300);
@@ -1019,6 +1134,22 @@
       await sleep(300);
       menuBtn = site.findMenuButton(first.row);
     }
+    // Where the first chat's ⋮ button is: what's on top at its centre (the button itself, or something
+    // covering it), and the position, z-index and visibility of it and its parents up to the row.
+    let menuSpot = '-';
+    if (first && menuBtn) {
+      const r = menuBtn.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const look = (el) => {
+        const cs = getComputedStyle(el);
+        return `${el === first.row ? 'ROW ' : ''}<${el.tagName.toLowerCase()}> ${cs.position} z=${cs.zIndex} ${cs.display} ${cs.visibility} opacity=${cs.opacity} pointer=${cs.pointerEvents}`;
+      };
+      const layers = [];
+      for (let n = menuBtn; n && n !== rowWrapper(first.row).parentElement; n = n.parentElement) layers.push(look(n));
+      menuSpot = `at x ${Math.round(r.left)}-${Math.round(r.right)}, y ${Math.round(r.top)}; on top there: ${top === menuBtn || menuBtn.contains(top) ? 'the button itself' : top ? describe(top) : 'nothing'}`
+        + `\n  the button and its parents: ${layers.join('\n    < ')}`
+        + `\n  the row: ${look(first.row)}, the button is ${first.row.contains(menuBtn) ? 'inside' : 'outside'} it`;
+    }
     const root = site.debugRoot();
     // After a reload the failure is only in the stored record.
     const failureText = lastFailure || (siteChanged() ? health.failure : '');
@@ -1026,8 +1157,11 @@
       `AI Chat Bulk Delete ${VERSION} on ${site.name}, ${navigator.userAgent}`,
       `site changed: ${siteChanged() ? `yes, ${health.fails} chats in a row failed at "${health.step}"` : 'no'}`,
       `chats found: ${items.length}`,
+      `selection when recording started: ${selection}`,
+      `pinned or starred, as the extension sees them: ${items.map((item, i) => [i + 1, pinnedBy(item)]).filter(([, by]) => by).map(([n, by]) => `#${n} (by ${by})`).join(', ') || 'none'}`,
       `menu button of first chat: ${menuBtn ? sanitize(menuBtn, true, 1500) : 'not found'}`,
       `first chat, hovered: ${first ? sanitize(rowWrapper(first.row), true, 5000) : '-'}`,
+      `its ⋮ button's spot: ${menuSpot}`,
       steps.length
         ? 'recorded clicks:\n\n' + steps.map((s, i) => `#${i + 1} clicked: ${s.clicked}\n\n  container: ${s.container || '-'}\n\n  appeared after: ${s.appeared.join('\n\n  ') || '-'}`).join('\n\n')
         : 'no clicks recorded',
@@ -1076,6 +1210,10 @@
   const grip = h('span', { class: 'gbd-grip', title: 'Drag to move' }, icon('grip'));
   const launchBtn = h('button', { type: 'button', title: 'Select chats to delete', onclick: enterSelect }, icon('trash'), 'Bulk delete');
   const selectAllBtn = h('button', { type: 'button', title: 'Select every chat loaded in the sidebar', onclick: selectAll }, 'Select all');
+  // Asked after Select all when some of the chats are pinned or starred on the site.
+  const allBtn = h('button', { type: 'button', onclick: () => selectChats(true) });
+  const unpinnedBtn = h('button', { type: 'button', class: 'gbd-primary', onclick: () => selectChats(false) });
+  const cancelAskBtn = h('button', { type: 'button', class: 'gbd-icon-btn', title: 'Cancel', 'aria-label': 'Cancel', onclick: cancelAsking }, icon('close'));
   const loadAllBtn = h('button', { type: 'button', title: 'Scroll the sidebar until every chat is loaded', onclick: loadAll }, 'Load all');
   const clearBtn = h('button', { type: 'button', onclick: clearSelection }, 'Clear');
   const deleteBtn = h('button', { type: 'button', class: 'gbd-danger', onclick: onDeleteClick }, icon('trash'), deleteLabel);
@@ -1083,7 +1221,7 @@
   const debugBtn = h('button', { type: 'button', class: 'gbd-icon-btn', title: 'Debug: record a manual delete, then click again to copy', 'aria-label': 'Debug info', onclick: onDebugClick }, icon('bug'));
   const closeBtn = h('button', { type: 'button', class: 'gbd-icon-btn', title: 'Done', 'aria-label': 'Exit selection', onclick: exitSelect }, icon('close'));
   const bar = h('div', { class: 'gbd-ui gbd-bar' },
-    grip, launchBtn, statusEl, selectAllBtn, loadAllBtn, clearBtn, deleteBtn, stopBtn, debugBtn, closeBtn);
+    grip, launchBtn, statusEl, allBtn, unpinnedBtn, cancelAskBtn, selectAllBtn, loadAllBtn, clearBtn, deleteBtn, stopBtn, debugBtn, closeBtn);
 
   // The "site changed" notice (see "noticing that the site changed"), in the bottom-right corner. It
   // shows once a chat has failed in this tab, or when selection mode starts, and stays until it's
@@ -1171,7 +1309,7 @@
       // Only the end of the row: a button in its right half that's really there (not 0 wide).
       if (r.width && r.left > rr.left + rr.width / 2 && r.left < left) left = r.left;
     }
-    quick.style.right = left < Infinity ? Math.max(4, rr.right - left + 4) + 'px' : '';
+    quick.style.right = left < Infinity ? Math.max(4, rr.right - left + 8) + 'px' : '';
   }
 
   function decorate({ row, key }) {
@@ -1203,6 +1341,7 @@
     if (running) return `Deleting ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…`;
     if (loading) return `Loading chats… ${items.length}`;
     if (recording) return `Recording (${recording.steps.length} clicks). Delete one chat by hand, then click 🐞 again`;
+    if (asking) return asking.pinned === 1 ? '1 of them is pinned. Select it too?' : `${asking.pinned} of them are pinned. Select those too?`;
     if (flashText) return flashText;
     if (mode === 'select') return items.length ? `${selected.size} of ${items.length} selected` : 'No chats found. Open the sidebar.';
     return '';
@@ -1216,11 +1355,20 @@
     bar.hidden = !showBar || (!site.isActive() && !running);
     notice.classList.toggle('gbd-dark', dark);
     notice.hidden = !siteChanged() || health.dismissed || !(failedHere || mode === 'select');
+    if (!notice.hidden && !notice.isConnected) document.body.append(notice);
 
     const busy = running || loading;
     const n = selected.size;
     launchBtn.hidden = mode !== 'idle' || busy || !!recording;
-    for (const b of [selectAllBtn, loadAllBtn, clearBtn, deleteBtn, closeBtn]) b.hidden = mode !== 'select' || busy;
+    for (const b of [selectAllBtn, loadAllBtn, clearBtn, deleteBtn, closeBtn]) b.hidden = mode !== 'select' || busy || !!asking;
+    for (const b of [allBtn, unpinnedBtn, cancelAskBtn]) b.hidden = !asking || busy;
+    if (asking) {
+      setText(allBtn, `All ${asking.total}`);
+      setText(unpinnedBtn, `All but the ${asking.pinned} pinned`);
+      const rest = asking.total - asking.pinned;
+      allBtn.title = `Select all ${asking.total} chats, the pinned ${asking.pinned === 1 ? 'one' : 'ones'} too`;
+      unpinnedBtn.title = `Select the ${rest} ${rest === 1 ? "chat that isn't" : "chats that aren't"} pinned`;
+    }
     debugBtn.hidden = busy || (!showDebug && !recording);
     debugBtn.classList.toggle('gbd-recording', !!recording);
     stopBtn.hidden = !busy;
@@ -1239,7 +1387,6 @@
     items = site.findChats();
     for (const item of items) decorate(item);
     if (!bar.isConnected) document.body.append(bar);
-    if (!notice.isConnected) document.body.append(notice);
     render();
   }
 
@@ -1289,7 +1436,9 @@
   }, true);
 
   document.addEventListener('keydown', (e) => {
-    if (e.isTrusted && e.key === 'Escape' && mode === 'select' && !running && ![...document.querySelectorAll(DIALOGS)].some(isVisible)) exitSelect();
+    if (!e.isTrusted || e.key !== 'Escape' || mode !== 'select' || running || [...document.querySelectorAll(DIALOGS)].some(isVisible)) return;
+    if (asking) cancelAsking();
+    else exitSelect();
   });
 
   addEventListener('resize', clampBar);
@@ -1301,6 +1450,7 @@
   // "debug" answers with the debug info, which the popup copies (this tab has no focus then).
   const POPUP_ACTIONS = {
     select: enterSelect, selectAll, loadAll, clear: clearSelection, delete: deleteSelected, stop, done: exitSelect,
+    selectEvery: () => selectChats(true), selectUnpinned: () => selectChats(false), cancelAsk: cancelAsking,
   };
   const popupState = () => ({
     site: siteName,
@@ -1312,6 +1462,7 @@
     total: items.length,
     status: statusText(),
     changed: siteChanged(),
+    asking,
   });
   ext?.runtime?.onMessage?.addListener((message, _sender, reply) => {
     if (message?.gbd !== 'popup') return undefined;

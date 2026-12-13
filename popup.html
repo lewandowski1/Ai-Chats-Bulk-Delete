@@ -50,6 +50,9 @@
         Bulk delete
       </button>
       <button type="button" class="act" data-action="selectAll">Select all</button>
+      <button type="button" class="act" data-action="selectEvery" hidden></button>
+      <button type="button" class="act primary" data-action="selectUnpinned" hidden></button>
+      <button type="button" class="act" data-action="cancelAsk" hidden>Cancel</button>
       <button type="button" class="act" data-action="loadAll">Load all</button>
       <button type="button" class="act" data-action="clear">Clear</button>
       <button type="button" class="act danger" data-action="delete" id="act-delete">Delete</button>
@@ -77,7 +80,7 @@
   <div class="open">
     <a class="btn" href="https://www.google.com/search?udm=50" target="_blank" title="Open Google AI Mode">AI Mode</a>
     <a class="btn" href="https://gemini.google.com/app" target="_blank" title="Open Gemini">Gemini</a>
-    <a class="btn" href="https://claude.ai/recents" target="_blank" title="Open your Claude chats">Claude</a>
+    <a class="btn" href="https://claude.ai/" target="_blank" title="Open Claude">Claude</a>
     <a class="btn" href="https://chatgpt.com/" target="_blank" title="Open ChatGPT">ChatGPT</a>
   </div>
 
@@ -89,7 +92,7 @@
     <ol>
       <li>Click <b>Bulk delete</b> in the bar at the top of the page, or under <b>On this page</b> here.</li>
       <li>Click chats to select (Shift-click for a range).</li>
-      <li>For everything: <b>Load all</b>, then <b>Select all</b>.</li>
+      <li>For everything: <b>Load all</b>, then <b>Select all</b>. If some chats are pinned or starred on the site, it asks whether to select those too.</li>
       <li>Click <b>Delete</b>, then click again to confirm.</li>
     </ol>
 
